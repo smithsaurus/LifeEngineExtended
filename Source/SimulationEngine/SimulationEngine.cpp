@@ -8,6 +8,8 @@
 
 #include "SimulationEngine.h"
 
+#include <chrono>
+
 SimulationEngine::SimulationEngine(EngineDataContainer &engine_data_container,
                                    EngineControlParameters &engine_control_parameters,
                                    OrganismBlockParameters &organism_block_parameters,
@@ -33,6 +35,8 @@ void SimulationEngine::threaded_mainloop() {
         }
         if (ecp.engine_pause || ecp.engine_global_pause) { ecp.engine_paused = true; } else { ecp.engine_paused = false;}
         process_user_action_pool();
+        // Skipped during internal pauses (resizing, saving, loading) when the UI owns the grid.
+        if (!ecp.engine_pause && !ecp.engine_global_pause) { update_silhouette(); }
         if ((!ecp.engine_paused || ecp.engine_pass_tick) && (!ecp.pause_button_pause || ecp.pass_tick)) {
             simulation_tick();
             ecp.engine_paused = false;
@@ -188,11 +192,12 @@ void SimulationEngine::process_user_action_pool() {
     edc.engine_user_actions_pool.clear();
 }
 
-void SimulationEngine::action_place_organism(const Action &action) {
+void SimulationEngine::action_place_organism(const Action &action, Organism * tmpl) {
+    Organism & t = tmpl ? *tmpl : edc.chosen_organism;
     auto * new_organism = OrganismsController::get_new_main_organism(edc);
 
     auto array_place = new_organism->vector_index;
-    new_organism->copy_organism(edc.chosen_organism);
+    new_organism->copy_organism(t);
     new_organism->vector_index = array_place;
 
     if (array_place > edc.stc.last_alive_position) { edc.stc.last_alive_position = array_place; }
@@ -208,20 +213,21 @@ void SimulationEngine::action_place_organism(const Action &action) {
     new_organism->c = new_organism->anatomy.c;
 
     for (auto &block: new_organism->get_organism_blocks_view()) {
-        int x = block.get_pos(edc.chosen_organism.rotation).x + new_organism->x;
-        int y = block.get_pos(edc.chosen_organism.rotation).y + new_organism->y;
+        int x = block.get_pos(t.rotation).x + new_organism->x;
+        int y = block.get_pos(t.rotation).y + new_organism->y;
 
         edc.st_grid.get_type(x, y)           = block.type;
         edc.st_grid.get_organism_index(x, y) = new_organism->vector_index;
-        edc.st_grid.get_rotation(x, y)       = get_global_rotation(block.rotation, edc.chosen_organism.rotation);
+        edc.st_grid.get_rotation(x, y)       = get_global_rotation(block.rotation, t.rotation);
     }
 
     if (edc.record_data) { edc.stc.tbuffer.record_user_new_organism(*new_organism);}
 }
 
-bool SimulationEngine::action_check_if_space_for_organism_is_free(const Action &action, bool continue_flag) {
-    for (auto &block: edc.chosen_organism.anatomy.organism_blocks) {
-        const auto pos = block.get_pos(edc.chosen_organism.rotation);
+bool SimulationEngine::action_check_if_space_for_organism_is_free(const Action &action, bool continue_flag, Organism * tmpl) {
+    Organism & t = tmpl ? *tmpl : edc.chosen_organism;
+    for (auto &block: t.anatomy.organism_blocks) {
+        const auto pos = block.get_pos(t.rotation);
         const auto x = pos.x + action.x;
         const auto y = pos.y + action.y;
 
@@ -320,11 +326,18 @@ void SimulationEngine::reset_world() {
     partial_clear_world();
     make_walls();
 
-    edc.base_organism.x = edc.simulation_width / 2;
-    edc.base_organism.y = edc.simulation_height / 2;
+    Vector2<int> start_pos{edc.simulation_width / 2, edc.simulation_height / 2};
+    // With a body outline, rebuild its walls and start the new organism somewhere inside it.
+    if (silhouette_is_active()) {
+        apply_silhouette(true);
+        start_pos = random_position_inside_silhouette(3);
+    }
 
-    edc.chosen_organism.x = edc.simulation_width / 2;
-    edc.chosen_organism.y = edc.simulation_height / 2;
+    edc.base_organism.x = start_pos.x;
+    edc.base_organism.y = start_pos.y;
+
+    edc.chosen_organism.x = start_pos.x;
+    edc.chosen_organism.y = start_pos.y;
 
     Organism * organism = OrganismsController::get_new_main_organism(edc);
     auto array_place = organism->vector_index;
@@ -532,4 +545,299 @@ void SimulationEngine::stop_world_events_no_setting_reset() {
 
 void SimulationEngine::set_seed(uint64_t new_seed) {
     gen.set_seed(new_seed);
+}
+// ---------------------------------------------------------------------------------------------
+// Body outline (Kinect)
+
+bool SimulationEngine::silhouette_is_active() const {
+    return silhouette_feed && silhouette_feed->enabled && !silhouette_mask.empty();
+}
+
+void SimulationEngine::update_silhouette() {
+    if (!silhouette_feed) { return; }
+
+    const size_t world_size = size_t(edc.simulation_width) * edc.simulation_height;
+    bool world_resized = silhouette_walls.size() != world_size;
+    if (world_resized) { silhouette_walls.assign(world_size, 0); }
+
+    if (!silhouette_feed->enabled) {
+        if (!silhouette_mask.empty()) {
+            remove_silhouette_walls();
+            silhouette_mask.clear();
+            std::fill(silhouette_new_cells.begin(), silhouette_new_cells.end(), 0);
+            silhouette_new_count = 0;
+        }
+        return;
+    }
+
+    std::vector<uint8_t> mask;
+    int w = 0, h = 0;
+    bool changed = world_resized;
+    // The very first outline (just switched on) or a resized world is applied without delay.
+    bool immediate = world_resized;
+    if (silhouette_feed->read_if_newer(silhouette_version, mask, w, h) && w > 0 && h > 0) {
+        // Nobody in view (or only a few stray pixels): keep the last outline instead of
+        // walling off the whole world.
+        size_t inside = std::count(mask.begin(), mask.end(), 1);
+        if (inside >= mask.size() / 200) {
+            if (silhouette_mask.empty()) { immediate = true; }
+            silhouette_mask.swap(mask);
+            silhouette_mask_w = w;
+            silhouette_mask_h = h;
+            changed = true;
+        }
+    }
+    if (silhouette_mask.empty()) { return; }
+
+    // Cells waiting out their edge delay need re-checking even when the outline is unchanged
+    // (e.g. frozen because nobody is in view). Limited to ~60 times a second.
+    auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    bool pending_due = silhouette_pending > 0 && now - silhouette_last_apply_ms >= 16;
+
+    if (changed || pending_due) { apply_silhouette(immediate); }
+}
+
+// Maps a world cell to the outline mask, keeping the mask's aspect ratio and centring it.
+// Cells outside the mapped area count as outside the outline.
+bool SimulationEngine::silhouette_inside(int x, int y) const {
+    const float scale = std::min(float(edc.simulation_width)  / silhouette_mask_w,
+                                 float(edc.simulation_height) / silhouette_mask_h);
+    const float off_x = (edc.simulation_width  - silhouette_mask_w * scale) / 2;
+    const float off_y = (edc.simulation_height - silhouette_mask_h * scale) / 2;
+
+    const int mx = int((x + 0.5f - off_x) / scale);
+    const int my = int((y + 0.5f - off_y) / scale);
+    if (mx < 0 || my < 0 || mx >= silhouette_mask_w || my >= silhouette_mask_h) { return false; }
+    return silhouette_mask[mx + my * silhouette_mask_w];
+}
+
+void SimulationEngine::apply_silhouette(bool immediate) {
+    const int W = edc.simulation_width;
+    const int H = edc.simulation_height;
+    const size_t world_size = size_t(W) * H;
+    if (silhouette_walls.size() != world_size) { silhouette_walls.assign(world_size, 0); }
+    if (silhouette_new_cells.size() != world_size) {
+        silhouette_new_cells.assign(world_size, 0);
+        silhouette_new_count = 0;
+    }
+    if (silhouette_outside_since.size() != world_size) { silhouette_outside_since.assign(world_size, 0); }
+
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+    const int64_t delay = immediate ? 0 : silhouette_feed->edge_delay_ms.load();
+    silhouette_last_apply_ms = now;
+    silhouette_pending = 0;
+
+    // The outer border (x/y == 0 or max) always stays a wall.
+    for (int y = 1; y < H - 1; y++) {
+        for (int x = 1; x < W - 1; x++) {
+            const int i = x + y * W;
+            auto & flag = silhouette_walls[i];
+            auto & is_new = silhouette_new_cells[i];
+            auto & since = silhouette_outside_since[i];
+            auto & type = edc.st_grid.get_type(x, y);
+
+            if (!silhouette_inside(x, y)) {
+                // Area that wobbles back out doesn't count as new.
+                if (is_new) { is_new = 0; silhouette_new_count--; }
+
+                if (type == BlockTypes::WallBlock) { since = 0; continue; }
+
+                // Edge delay: only turn into wall after staying outside long enough.
+                if (since == 0) { since = now; }
+                if (now - since < delay) { silhouette_pending++; continue; }
+                since = 0;
+
+                // Move any organism out of the way first; if it can't move, set_wall kills it.
+                if (type != BlockTypes::EmptyBlock) { push_organism_out_of(x, y); }
+                set_wall(Action{ActionType::TryAddWall, x, y});
+                flag = 1;
+            } else {
+                since = 0;
+                if (flag) {
+                    if (type == BlockTypes::WallBlock) {
+                        type = BlockTypes::EmptyBlock;
+                        if (edc.record_data) { edc.stc.tbuffer.record_user_wall_change(x, y, false); }
+                    }
+                    flag = 0;
+                    if (!is_new) { is_new = 1; silhouette_new_count++; }
+                }
+            }
+        }
+    }
+
+    spawn_in_new_silhouette_area();
+}
+
+// Same collision rules as normal movement, plus every block must land inside the outline.
+bool SimulationEngine::organism_fits_inside_silhouette(Organism & organism, int new_x, int new_y) {
+    for (auto & block: organism.get_organism_blocks_view()) {
+        auto pos = block.get_pos(organism.rotation);
+        const int x = new_x + pos.x;
+        const int y = new_y + pos.y;
+        if (x < 1 || y < 1 || x >= edc.simulation_width - 1 || y >= edc.simulation_height - 1) { return false; }
+        if (!silhouette_inside(x, y)) { return false; }
+
+        auto type = edc.st_grid.get_type(x, y);
+        if (type != BlockTypes::EmptyBlock && edc.st_grid.get_organism_index(x, y) != organism.vector_index) { return false; }
+        if (sp.food_blocks_movement && type == BlockTypes::EmptyBlock
+            && edc.st_grid.get_food_num(x, y) >= sp.food_threshold) { return false; }
+    }
+    return true;
+}
+
+// Like normal movement, but any distance.
+void SimulationEngine::move_organism_to(Organism & organism, int new_x, int new_y) {
+    for (auto & block: organism.get_organism_blocks_view()) {
+        auto pos = block.get_pos(organism.rotation);
+        edc.st_grid.get_type(organism.x + pos.x, organism.y + pos.y) = BlockTypes::EmptyBlock;
+        edc.st_grid.get_organism_index(organism.x + pos.x, organism.y + pos.y) = -1;
+    }
+    for (auto & block: organism.get_organism_blocks_view()) {
+        auto pos = block.get_pos(organism.rotation);
+        edc.st_grid.get_type(new_x + pos.x, new_y + pos.y) = block.type;
+        edc.st_grid.get_rotation(new_x + pos.x, new_y + pos.y) = get_global_rotation(block.rotation, organism.rotation);
+        edc.st_grid.get_organism_index(new_x + pos.x, new_y + pos.y) = organism.vector_index;
+        if (sp.organisms_destroy_food) { edc.st_grid.get_food_num(new_x + pos.x, new_y + pos.y) = 0; }
+    }
+
+    // Keep the smooth-movement position in step, or it would snap the organism back.
+    if (organism.cdata.initialized) {
+        organism.cdata.p_x += float(new_x - organism.x);
+        organism.cdata.p_y += float(new_y - organism.y);
+    }
+    organism.x = new_x;
+    organism.y = new_y;
+}
+
+// Pushes the organism occupying (x, y) to the nearest spot within the push distance where it
+// fits completely inside the outline. If there is none, optionally relocates it to a random
+// free spot in the body. Returns false if it couldn't be moved (it will then die).
+bool SimulationEngine::push_organism_out_of(int x, int y) {
+    auto * organism = OrganismsController::get_organism_by_index(edc.st_grid.get_organism_index(x, y), edc);
+    if (organism == nullptr || organism->is_dead) { return false; }
+
+    const int distance = std::clamp(silhouette_feed->push_distance.load(), 0, 50);
+    if (distance != silhouette_push_offsets_distance) {
+        silhouette_push_offsets.clear();
+        for (int dy = -distance; dy <= distance; dy++) {
+            for (int dx = -distance; dx <= distance; dx++) {
+                if ((dx || dy) && dx * dx + dy * dy <= distance * distance) { silhouette_push_offsets.emplace_back(dx, dy); }
+            }
+        }
+        std::stable_sort(silhouette_push_offsets.begin(), silhouette_push_offsets.end(), [](auto & a, auto & b) {
+            return a.x * a.x + a.y * a.y < b.x * b.x + b.y * b.y;
+        });
+        silhouette_push_offsets_distance = distance;
+    }
+
+    for (auto & offset: silhouette_push_offsets) {
+        const int nx = organism->x + offset.x;
+        const int ny = organism->y + offset.y;
+        if (organism_fits_inside_silhouette(*organism, nx, ny)) {
+            move_organism_to(*organism, nx, ny);
+            return true;
+        }
+    }
+
+    if (silhouette_feed->relocate_when_stuck) {
+        const int W = edc.simulation_width;
+        const int H = edc.simulation_height;
+        for (int attempt = 0; attempt < 500; attempt++) {
+            const int nx = 1 + int(gen() % uint64_t(W - 2));
+            const int ny = 1 + int(gen() % uint64_t(H - 2));
+            if (organism_fits_inside_silhouette(*organism, nx, ny)) {
+                move_organism_to(*organism, nx, ny);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// When enough body area has newly appeared (e.g. a new person walked in), fill it with
+// creatures (the same organism a world reset uses), spread across the new area.
+void SimulationEngine::spawn_in_new_silhouette_area() {
+    if (!silhouette_feed || !silhouette_feed->spawn_in_new_area) { return; }
+
+    const int W = edc.simulation_width;
+    const int H = edc.simulation_height;
+    const int interior = (W - 2) * (H - 2);
+    const int threshold = std::max(1, interior * silhouette_feed->spawn_threshold_percent / 100);
+    if (silhouette_new_count < threshold) { return; }
+
+    std::vector<int> candidates;
+    candidates.reserve(silhouette_new_count);
+    for (int i = 0; i < W * H; i++) { if (silhouette_new_cells[i]) { candidates.push_back(i); } }
+
+    const int per_creature = std::max(1, silhouette_feed->spawn_cells_per_creature.load());
+    const int to_spawn = std::clamp(int(candidates.size()) / per_creature, 1, 500);
+
+    // Same organism a world reset uses (the editor's only if "reset with editor organism" is on).
+    Organism * tmpl = ecp.reset_with_editor_organism ? &edc.chosen_organism : &edc.base_organism;
+    if (tmpl == &edc.chosen_organism) {
+        edc.chosen_organism.pre_init();
+        edc.chosen_organism.init_values();
+    }
+    OrganismsController::precise_sort_high_to_low_dead_organisms_positions(edc);
+
+    // Random picks from the new area; skip spots where the organism doesn't fit.
+    int spawned = 0;
+    for (int attempt = 0; attempt < to_spawn * 10 && spawned < to_spawn && !candidates.empty(); attempt++) {
+        size_t pick = gen() % candidates.size();
+        int cell = candidates[pick];
+        candidates[pick] = candidates.back();
+        candidates.pop_back();
+
+        Action action{ActionType::TryAddOrganism, cell % W, cell / W};
+        if (action_check_if_space_for_organism_is_free(action, false, tmpl)) { continue; }
+        action_place_organism(action, tmpl);
+        spawned++;
+    }
+
+    std::fill(silhouette_new_cells.begin(), silhouette_new_cells.end(), 0);
+    silhouette_new_count = 0;
+}
+
+void SimulationEngine::remove_silhouette_walls() {
+    const int W = edc.simulation_width;
+    const int H = edc.simulation_height;
+    if (silhouette_walls.size() != size_t(W) * H) { silhouette_walls.assign(size_t(W) * H, 0); return; }
+
+    for (int y = 1; y < H - 1; y++) {
+        for (int x = 1; x < W - 1; x++) {
+            auto & flag = silhouette_walls[x + y * W];
+            if (!flag) { continue; }
+            auto & type = edc.st_grid.get_type(x, y);
+            if (type == BlockTypes::WallBlock) {
+                type = BlockTypes::EmptyBlock;
+                if (edc.record_data) { edc.stc.tbuffer.record_user_wall_change(x, y, false); }
+            }
+            flag = 0;
+        }
+    }
+}
+
+// A random cell inside the outline whose surrounding square (of `margin` cells) is empty,
+// so a new organism fits. Falls back to the centre of the world.
+Vector2<int> SimulationEngine::random_position_inside_silhouette(int margin) {
+    const int W = edc.simulation_width;
+    const int H = edc.simulation_height;
+    if (W <= 2 * margin + 2 || H <= 2 * margin + 2) { return {W / 2, H / 2}; }
+
+    for (int attempt = 0; attempt < 2000; attempt++) {
+        int x = margin + 1 + int(gen() % uint64_t(W - 2 * margin - 2));
+        int y = margin + 1 + int(gen() % uint64_t(H - 2 * margin - 2));
+
+        bool fits = true;
+        for (int dy = -margin; dy <= margin && fits; dy++) {
+            for (int dx = -margin; dx <= margin && fits; dx++) {
+                fits = edc.st_grid.get_type(x + dx, y + dy) == BlockTypes::EmptyBlock
+                       && silhouette_inside(x + dx, y + dy);
+            }
+        }
+        if (fits) { return {x, y}; }
+    }
+    return {W / 2, H / 2};
 }

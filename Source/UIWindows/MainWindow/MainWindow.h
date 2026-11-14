@@ -46,6 +46,10 @@
 #include <QWindow>
 #include <QPushButton>
 #include <QCheckBox>
+#include <QComboBox>
+#include <QSpinBox>
+#include <QStandardItemModel>
+#include <QLabel>
 //#include <QtCharts>
 
 #include "Stuff/external/rapidjson/document.h"
@@ -86,6 +90,7 @@
 #endif
 
 #include "WindowUI.h"
+#include "Kinect/SilhouetteSource.h"
 
 class MainWindow: public QWidget {
         Q_OBJECT
@@ -179,6 +184,22 @@ private:
     // while true, every resize of the simulation view re-fits the zoom so the whole world fills it
     bool fit_view_on_resize = false;
     void request_fit_view_after_move();
+
+    // Body outline (Kinect): the world only exists inside the outline of a person.
+    SilhouetteFeed silhouette_feed;
+    std::unique_ptr<SilhouetteSource> silhouette_source;
+    QComboBox * cmb_silhouette_source = nullptr;
+    QCheckBox * cb_silhouette_mirror = nullptr;
+    QLabel * lb_silhouette_status = nullptr;
+    QCheckBox * cb_silhouette_spawn = nullptr;
+    QSpinBox * sb_silhouette_spawn_threshold = nullptr;
+    QSpinBox * sb_silhouette_spawn_density = nullptr;
+    QSpinBox * sb_silhouette_edge_delay = nullptr;
+    QSpinBox * sb_silhouette_push_distance = nullptr;
+    QComboBox * cmb_silhouette_stuck = nullptr;
+    QTimer * silhouette_status_timer = nullptr;
+    void setup_silhouette_controls();
+    void set_silhouette_source(int index);
     bool save_simulation_settings = true;
     bool uses_point_size = false;
     bool update_last_cursor_pos = true;

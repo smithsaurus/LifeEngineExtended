@@ -12,6 +12,8 @@ MainWindow::MainWindow(QWidget *parent):
         QWidget(parent){
     ui.setupUi(this);
     setup_fullscreen_display_controls();
+    setup_silhouette_controls();
+    engine.set_silhouette_feed(&silhouette_feed);
 
     ui.simulation_graphicsView->show();
     //If not false, the graphics view allows scrolling of an image after window resizing and only this helps.
@@ -807,6 +809,153 @@ void MainWindow::setup_fullscreen_display_controls() {
 
 // The view gets resized several times while a window goes fullscreen (or back), so keep
 // re-fitting for a short moment instead of once, then leave the user's zoom alone again.
+// Combo box entries, in order.
+enum SilhouetteSourceIndex { SilhouetteOff = 0, SilhouetteTestFigure = 1, SilhouetteKinect = 2 };
+
+void MainWindow::setup_silhouette_controls() {
+    auto * label = new QLabel("Body outline:", ui.frame_2);
+
+    cmb_silhouette_source = new QComboBox(ui.frame_2);
+    cmb_silhouette_source->addItem("Off");
+    cmb_silhouette_source->addItem("Test figure");
+    cmb_silhouette_source->addItem("Kinect");
+    cmb_silhouette_source->setToolTip("Keep the world only inside the outline of a person. "
+                                      "Everything outside the outline becomes wall.\n"
+                                      "Tip: set the wall color to black and use a 4:3 world size (e.g. 240x180).");
+#ifndef __KINECT__
+    // Built without the Kinect SDK: show the option, but greyed out.
+    if (auto * model = qobject_cast<QStandardItemModel*>(cmb_silhouette_source->model())) {
+        model->item(SilhouetteKinect)->setEnabled(false);
+    }
+    cmb_silhouette_source->setItemText(SilhouetteKinect, "Kinect (not built in)");
+#endif
+
+    cb_silhouette_mirror = new QCheckBox("Mirror", ui.frame_2);
+    cb_silhouette_mirror->setChecked(true);
+    cb_silhouette_mirror->setToolTip("Flip the outline left-right, like a mirror.");
+
+    lb_silhouette_status = new QLabel("", ui.frame_2);
+
+    ui.gridLayout->addWidget(label,                 3, 0, 1, 1);
+    ui.gridLayout->addWidget(cmb_silhouette_source, 3, 1, 1, 2);
+    ui.gridLayout->addWidget(cb_silhouette_mirror,  3, 3, 1, 1);
+    ui.gridLayout->addWidget(lb_silhouette_status,  4, 0, 1, 4);
+
+    // Spawning creatures when new body area appears (e.g. someone new walks in).
+    cb_silhouette_spawn = new QCheckBox("Spawn in new body area", ui.frame_2);
+    cb_silhouette_spawn->setChecked(silhouette_feed.spawn_in_new_area);
+    cb_silhouette_spawn->setToolTip("When a new person (or a big new part of the outline) appears, "
+                                    "fill that space with creatures from the organism editor.");
+
+    sb_silhouette_spawn_threshold = new QSpinBox(ui.frame_2);
+    sb_silhouette_spawn_threshold->setRange(1, 50);
+    sb_silhouette_spawn_threshold->setValue(silhouette_feed.spawn_threshold_percent);
+    sb_silhouette_spawn_threshold->setPrefix("at ");
+    sb_silhouette_spawn_threshold->setSuffix("% new");
+    sb_silhouette_spawn_threshold->setToolTip("Spawn tolerance: only spawn once the new body area is at least "
+                                              "this % of the world, so small movements at the edges don't spawn.");
+
+    sb_silhouette_spawn_density = new QSpinBox(ui.frame_2);
+    sb_silhouette_spawn_density->setRange(5, 5000);
+    sb_silhouette_spawn_density->setValue(silhouette_feed.spawn_cells_per_creature);
+    sb_silhouette_spawn_density->setPrefix("1 per ");
+    sb_silhouette_spawn_density->setSuffix(" cells");
+    sb_silhouette_spawn_density->setToolTip("How densely the new area is filled: one creature per this many cells.");
+
+    ui.gridLayout->addWidget(cb_silhouette_spawn,           5, 0, 1, 2);
+    ui.gridLayout->addWidget(sb_silhouette_spawn_threshold, 5, 2, 1, 1);
+    ui.gridLayout->addWidget(sb_silhouette_spawn_density,   5, 3, 1, 1);
+
+    connect(cb_silhouette_spawn, &QCheckBox::toggled, this, [this](bool state) {
+        silhouette_feed.spawn_in_new_area = state;
+        sb_silhouette_spawn_threshold->setEnabled(state);
+        sb_silhouette_spawn_density->setEnabled(state);
+    });
+    connect(sb_silhouette_spawn_threshold, &QSpinBox::valueChanged, this, [this](int value) {
+        silhouette_feed.spawn_threshold_percent = value;
+    });
+    connect(sb_silhouette_spawn_density, &QSpinBox::valueChanged, this, [this](int value) {
+        silhouette_feed.spawn_cells_per_creature = value;
+    });
+
+    // Gentle edges: delay before outline edges turn into wall, pushing, and what to do when stuck.
+    auto * edges_label = new QLabel("Edges:", ui.frame_2);
+
+    sb_silhouette_edge_delay = new QSpinBox(ui.frame_2);
+    sb_silhouette_edge_delay->setRange(0, 5000);
+    sb_silhouette_edge_delay->setSingleStep(50);
+    sb_silhouette_edge_delay->setValue(silhouette_feed.edge_delay_ms);
+    sb_silhouette_edge_delay->setPrefix("delay ");
+    sb_silhouette_edge_delay->setSuffix(" ms");
+    sb_silhouette_edge_delay->setToolTip("Edge delay: a spot must stay outside the outline this long before it "
+                                         "becomes wall. Hides outline flicker and small movements.");
+
+    sb_silhouette_push_distance = new QSpinBox(ui.frame_2);
+    sb_silhouette_push_distance->setRange(0, 50);
+    sb_silhouette_push_distance->setValue(silhouette_feed.push_distance);
+    sb_silhouette_push_distance->setPrefix("push ");
+    sb_silhouette_push_distance->setSuffix(" cells");
+    sb_silhouette_push_distance->setToolTip("Creatures in the way of a new wall are pushed up to this many cells "
+                                            "to a free spot inside the outline. 0 = no pushing.");
+
+    cmb_silhouette_stuck = new QComboBox(ui.frame_2);
+    cmb_silhouette_stuck->addItem("No room: die");
+    cmb_silhouette_stuck->addItem("No room: relocate");
+    cmb_silhouette_stuck->setCurrentIndex(silhouette_feed.relocate_when_stuck ? 1 : 0);
+    cmb_silhouette_stuck->setToolTip("When a creature can't be pushed (e.g. a fast arm movement): "
+                                     "it dies and becomes food, or jumps to a random free spot in the body.");
+
+    ui.gridLayout->addWidget(edges_label,                 6, 0, 1, 1);
+    ui.gridLayout->addWidget(sb_silhouette_edge_delay,    6, 1, 1, 1);
+    ui.gridLayout->addWidget(sb_silhouette_push_distance, 6, 2, 1, 1);
+    ui.gridLayout->addWidget(cmb_silhouette_stuck,        6, 3, 1, 1);
+
+    connect(sb_silhouette_edge_delay, &QSpinBox::valueChanged, this, [this](int value) {
+        silhouette_feed.edge_delay_ms = value;
+    });
+    connect(sb_silhouette_push_distance, &QSpinBox::valueChanged, this, [this](int value) {
+        silhouette_feed.push_distance = value;
+    });
+    connect(cmb_silhouette_stuck, &QComboBox::currentIndexChanged, this, [this](int index) {
+        silhouette_feed.relocate_when_stuck = index == 1;
+    });
+
+    connect(cmb_silhouette_source, &QComboBox::currentIndexChanged, this, [this](int index) {
+        set_silhouette_source(index);
+    });
+    connect(cb_silhouette_mirror, &QCheckBox::toggled, this, [this](bool state) {
+        if (silhouette_source) { silhouette_source->mirror = state; }
+    });
+
+    silhouette_status_timer = new QTimer(this);
+    connect(silhouette_status_timer, &QTimer::timeout, this, [this] {
+        lb_silhouette_status->setText(silhouette_source ? QString::fromStdString(silhouette_source->status()) : "");
+    });
+    silhouette_status_timer->start(500);
+}
+
+void MainWindow::set_silhouette_source(int index) {
+    // Stop the old source first (joins its thread), then tell the engine what to do.
+    silhouette_source.reset();
+    silhouette_feed.clear();
+    silhouette_feed.enabled = index != SilhouetteOff;
+
+    if (index == SilhouetteTestFigure) {
+        silhouette_source = std::make_unique<FakeSilhouetteSource>(silhouette_feed);
+    }
+#ifdef __KINECT__
+    if (index == SilhouetteKinect) {
+        silhouette_source = std::make_unique<KinectSilhouetteSource>(silhouette_feed);
+    }
+#endif
+
+    if (silhouette_source) {
+        silhouette_source->mirror = cb_silhouette_mirror->isChecked();
+        silhouette_source->start();
+    }
+    lb_silhouette_status->setText(silhouette_source ? QString::fromStdString(silhouette_source->status()) : "");
+}
+
 void MainWindow::request_fit_view_after_move() {
     fit_view_on_resize = true;
     QTimer::singleShot(1000, this, [this] {

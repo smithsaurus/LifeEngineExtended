@@ -37,6 +37,7 @@
 
 #include "SimulationEngineModes/SimulationEngineSingleThread.h"
 #include "OrganismsController.h"
+#include "Kinect/SilhouetteFeed.h"
 
 class SimulationEngine {
     EngineControlParameters& ecp;
@@ -71,7 +72,43 @@ class SimulationEngine {
 
     void try_kill_organism(int x, int y);
     void try_remove_food(int x, int y);
+
+    // --- Body outline (Kinect) ---
+    // Everything outside the outline is turned into walls; only walls placed this way are
+    // tracked in silhouette_walls, so walls drawn by the user are never removed.
+    SilhouetteFeed * silhouette_feed = nullptr;
+    uint64_t silhouette_version = 0;
+    std::vector<uint8_t> silhouette_mask;
+    int silhouette_mask_w = 0;
+    int silhouette_mask_h = 0;
+    std::vector<uint8_t> silhouette_walls;
+    // Cells that became part of the body since the last spawn (wall -> inside).
+    std::vector<uint8_t> silhouette_new_cells;
+    int silhouette_new_count = 0;
+
+    void spawn_in_new_silhouette_area();
+
+    // Edge delay: when each cell was first seen outside the outline (0 = not pending).
+    std::vector<int64_t> silhouette_outside_since;
+    int silhouette_pending = 0;
+    int64_t silhouette_last_apply_ms = 0;
+    // Push offsets sorted by distance, cached for the current push distance.
+    std::vector<Vector2<int>> silhouette_push_offsets;
+    int silhouette_push_offsets_distance = -1;
+
+    bool organism_fits_inside_silhouette(Organism & organism, int new_x, int new_y);
+    void move_organism_to(Organism & organism, int new_x, int new_y);
+    bool push_organism_out_of(int x, int y);
+
+    void update_silhouette();
+    void apply_silhouette(bool immediate = false);
+    void remove_silhouette_walls();
+    bool silhouette_is_active() const;
+    bool silhouette_inside(int x, int y) const;
+    Vector2<int> random_position_inside_silhouette(int margin);
 public:
+    void set_silhouette_feed(SilhouetteFeed * feed) { silhouette_feed = feed; }
+
     OrganismInfoContainer info{};
 
     SimulationEngine(EngineDataContainer &engine_data_container, EngineControlParameters &engine_control_parameters,
@@ -113,9 +150,9 @@ public:
 
     void set_seed(uint64_t new_seed);
 
-    bool action_check_if_space_for_organism_is_free(const Action &action, bool continue_flag);
+    bool action_check_if_space_for_organism_is_free(const Action &action, bool continue_flag, Organism * tmpl = nullptr);
 
-    void action_place_organism(const Action &action);
+    void action_place_organism(const Action &action, Organism * tmpl = nullptr);
 };
 
 #endif //LANGUAGES_LIFEENGINE_H
