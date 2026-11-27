@@ -910,6 +910,12 @@ void MainWindow::setup_silhouette_controls() {
     ui.gridLayout->addWidget(sb_silhouette_push_distance, 6, 2, 1, 1);
     ui.gridLayout->addWidget(cmb_silhouette_stuck,        6, 3, 1, 1);
 
+    cb_black_background = new QCheckBox("Black background", ui.frame_2);
+    cb_black_background->setToolTip("Draw walls and the area around the world black, so only the "
+                                    "living world inside the outline stands out.");
+    ui.gridLayout->addWidget(cb_black_background, 7, 0, 1, 2);
+    connect(cb_black_background, &QCheckBox::toggled, this, [this](bool state) { set_black_background(state); });
+
     connect(sb_silhouette_edge_delay, &QSpinBox::valueChanged, this, [this](int value) {
         silhouette_feed.edge_delay_ms = value;
     });
@@ -932,6 +938,22 @@ void MainWindow::setup_silhouette_controls() {
         lb_silhouette_status->setText(silhouette_source ? QString::fromStdString(silhouette_source->status()) : "");
     });
     silhouette_status_timer->start(500);
+}
+
+void MainWindow::set_black_background(bool state) {
+    auto & wall = textures.textures[static_cast<int>(BlockTypes::WallBlock)].texture;
+    // Colours are changed in place (no reallocation), because the image thread reads them while drawing.
+    if (state) {
+        saved_wall_texture = wall;
+        saved_background_color = cc.simulation_background_color;
+        for (auto & pixel: wall) { pixel = Textures::color{0, 0, 0}; }
+        cc.simulation_background_color = Textures::color{0, 0, 0};
+    } else {
+        if (saved_wall_texture.size() == wall.size()) {
+            std::copy(saved_wall_texture.begin(), saved_wall_texture.end(), wall.begin());
+        }
+        cc.simulation_background_color = saved_background_color;
+    }
 }
 
 void MainWindow::set_silhouette_source(int index) {

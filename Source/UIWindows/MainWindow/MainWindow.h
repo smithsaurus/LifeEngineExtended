@@ -197,6 +197,12 @@ private:
     QSpinBox * sb_silhouette_edge_delay = nullptr;
     QSpinBox * sb_silhouette_push_distance = nullptr;
     QComboBox * cmb_silhouette_stuck = nullptr;
+
+    // Black background: walls and the area around the world drawn black (originals kept to restore).
+    QCheckBox * cb_black_background = nullptr;
+    std::vector<Textures::color> saved_wall_texture;
+    Textures::color saved_background_color{};
+    void set_black_background(bool state);
     QTimer * silhouette_status_timer = nullptr;
     void setup_silhouette_controls();
     void set_silhouette_source(int index);
