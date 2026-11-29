@@ -41,6 +41,7 @@ protected:
     // Mirrors and cleans up a raw mask, then hands it to the feed.
     void publish_raw(const std::vector<uint8_t> & raw, int w, int h);
     void set_status(const std::string & text);
+    void set_people(int count) { feed.people = count; }
 
     std::atomic<bool> running{false};
 

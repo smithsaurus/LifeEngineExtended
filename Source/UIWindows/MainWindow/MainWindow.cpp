@@ -8,11 +8,17 @@
 
 #include "MainWindow.h"
 
+#include <QDir>
+#include <QGroupBox>
+#include <QScrollArea>
+
 MainWindow::MainWindow(QWidget *parent):
         QWidget(parent){
     ui.setupUi(this);
     setup_fullscreen_display_controls();
+    setup_installation_tab();
     setup_silhouette_controls();
+    setup_sound_controls();
     engine.set_silhouette_feed(&silhouette_feed);
 
     ui.simulation_graphicsView->show();
@@ -224,7 +230,17 @@ void MainWindow::load_grid_image() {
     if (scene.sceneRect() != QRectF(0, 0, image_width, image_height)) {
         scene.setSceneRect(0, 0, image_width, image_height);
     }
-    pixmap_item.setPixmap(QPixmap::fromImage(QImage(image_vectors[ready_buffer].data(), image_width, image_height, QImage::Format_RGB32).copy()));
+    QImage frame = QImage(image_vectors[ready_buffer].data(), image_width, image_height, QImage::Format_RGB32).copy();
+    if (shader_display && shader_display->isVisible()) {
+        // Tell the rim glow which colours mean "outside the body".
+        auto & wall = textures.textures[static_cast<int>(BlockTypes::WallBlock)].texture;
+        if (!wall.empty()) { effects_settings.outside_a = QColor(wall[0].r, wall[0].g, wall[0].b); }
+        auto & bg = cc.simulation_background_color;
+        effects_settings.outside_b = QColor(bg.r, bg.g, bg.b);
+        shader_display->set_frame(frame);
+    } else {
+        pixmap_item.setPixmap(QPixmap::fromImage(frame));
+    }
     have_read_buffer = true;
     do_not_parse_image_data_mt.store(false);
 }
@@ -809,11 +825,43 @@ void MainWindow::setup_fullscreen_display_controls() {
 
 // The view gets resized several times while a window goes fullscreen (or back), so keep
 // re-fitting for a short moment instead of once, then leave the user's zoom alone again.
+// Builds the "Installation" tab (first tab) with three groups; the controls are added by
+// setup_silhouette_controls() and setup_sound_controls().
+void MainWindow::setup_installation_tab() {
+    auto * content = new QWidget;
+    auto * row = new QHBoxLayout(content);
+    row->setContentsMargins(6, 6, 6, 6);
+
+    // Left column: Display above Sound. Right: Body outline.
+    auto * left_column = new QVBoxLayout;
+    row->addLayout(left_column, 2);
+
+    auto make_group = [&](const QString & title, QBoxLayout * into, int stretch) {
+        auto * box = new QGroupBox(title, content);
+        auto * grid = new QGridLayout(box);
+        into->addWidget(box, stretch, Qt::AlignTop);
+        return grid;
+    };
+    install_display_layout = make_group("Display", left_column, 0);
+    install_sound_layout   = make_group("Sound", left_column, 0);
+    left_column->addStretch();
+    install_outline_layout = make_group("Body outline (Kinect)", row, 3);
+
+    // Scrolls if the window is small instead of squashing the controls.
+    auto * scroll = new QScrollArea;
+    scroll->setWidget(content);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    ui.Tabs->insertTab(0, scroll, "Installation");
+    ui.Tabs->setCurrentIndex(0);
+}
+
 // Combo box entries, in order.
 enum SilhouetteSourceIndex { SilhouetteOff = 0, SilhouetteTestFigure = 1, SilhouetteKinect = 2 };
 
 void MainWindow::setup_silhouette_controls() {
-    auto * label = new QLabel("Body outline:", ui.frame_2);
+    auto * label = new QLabel("Source:", ui.frame_2);
 
     cmb_silhouette_source = new QComboBox(ui.frame_2);
     cmb_silhouette_source->addItem("Off");
@@ -836,10 +884,10 @@ void MainWindow::setup_silhouette_controls() {
 
     lb_silhouette_status = new QLabel("", ui.frame_2);
 
-    ui.gridLayout->addWidget(label,                 3, 0, 1, 1);
-    ui.gridLayout->addWidget(cmb_silhouette_source, 3, 1, 1, 2);
-    ui.gridLayout->addWidget(cb_silhouette_mirror,  3, 3, 1, 1);
-    ui.gridLayout->addWidget(lb_silhouette_status,  4, 0, 1, 4);
+    install_outline_layout->addWidget(label,                 0, 0, 1, 1);
+    install_outline_layout->addWidget(cmb_silhouette_source, 0, 1, 1, 2);
+    install_outline_layout->addWidget(cb_silhouette_mirror,  0, 3, 1, 1);
+    install_outline_layout->addWidget(lb_silhouette_status,  1, 0, 1, 4);
 
     // Spawning creatures when new body area appears (e.g. someone new walks in).
     cb_silhouette_spawn = new QCheckBox("Spawn in new body area", ui.frame_2);
@@ -862,9 +910,9 @@ void MainWindow::setup_silhouette_controls() {
     sb_silhouette_spawn_density->setSuffix(" cells");
     sb_silhouette_spawn_density->setToolTip("How densely the new area is filled: one creature per this many cells.");
 
-    ui.gridLayout->addWidget(cb_silhouette_spawn,           5, 0, 1, 2);
-    ui.gridLayout->addWidget(sb_silhouette_spawn_threshold, 5, 2, 1, 1);
-    ui.gridLayout->addWidget(sb_silhouette_spawn_density,   5, 3, 1, 1);
+    install_outline_layout->addWidget(cb_silhouette_spawn,           2, 0, 1, 2);
+    install_outline_layout->addWidget(sb_silhouette_spawn_threshold, 2, 2, 1, 1);
+    install_outline_layout->addWidget(sb_silhouette_spawn_density,   2, 3, 1, 1);
 
     connect(cb_silhouette_spawn, &QCheckBox::toggled, this, [this](bool state) {
         silhouette_feed.spawn_in_new_area = state;
@@ -905,16 +953,34 @@ void MainWindow::setup_silhouette_controls() {
     cmb_silhouette_stuck->setToolTip("When a creature can't be pushed (e.g. a fast arm movement): "
                                      "it dies and becomes food, or jumps to a random free spot in the body.");
 
-    ui.gridLayout->addWidget(edges_label,                 6, 0, 1, 1);
-    ui.gridLayout->addWidget(sb_silhouette_edge_delay,    6, 1, 1, 1);
-    ui.gridLayout->addWidget(sb_silhouette_push_distance, 6, 2, 1, 1);
-    ui.gridLayout->addWidget(cmb_silhouette_stuck,        6, 3, 1, 1);
+    install_outline_layout->addWidget(edges_label,                 3, 0, 1, 1);
+    install_outline_layout->addWidget(sb_silhouette_edge_delay,    3, 1, 1, 1);
+    install_outline_layout->addWidget(sb_silhouette_push_distance, 3, 2, 1, 1);
+    install_outline_layout->addWidget(cmb_silhouette_stuck,        3, 3, 1, 1);
 
     cb_black_background = new QCheckBox("Black background", ui.frame_2);
     cb_black_background->setToolTip("Draw walls and the area around the world black, so only the "
                                     "living world inside the outline stands out.");
-    ui.gridLayout->addWidget(cb_black_background, 7, 0, 1, 2);
+    install_display_layout->addWidget(cb_black_background, 0, 0, 1, 2);
     connect(cb_black_background, &QCheckBox::toggled, this, [this](bool state) { set_black_background(state); });
+
+    // Display effects for the fullscreen display.
+    cb_shaders = new QCheckBox("Shaders", ui.frame_2);
+    cb_shaders->setToolTip("Glow, trails and other effects in the fullscreen display. Press G there to toggle.");
+    b_effects = new QPushButton("Effects...", ui.frame_2);
+    b_effects->setToolTip("Choose and tune the fullscreen display effects.");
+    install_display_layout->addWidget(cb_shaders, 1, 0, 1, 1);
+    install_display_layout->addWidget(b_effects,  1, 1, 1, 1);
+    auto * display_hint = new QLabel("G toggles effects in fullscreen.", ui.frame_2);
+    display_hint->setEnabled(false);   // greyed-out hint text
+    install_display_layout->addWidget(display_hint, 2, 0, 1, 2);
+    connect(cb_shaders, &QCheckBox::toggled, this, [this](bool state) { set_shaders_enabled(state); });
+    connect(b_effects, &QPushButton::clicked, this, [this] {
+        if (!effects_window) { effects_window = new EffectsWindow(effects_settings, this); }
+        effects_window->show();
+        effects_window->raise();
+        effects_window->activateWindow();
+    });
 
     connect(sb_silhouette_edge_delay, &QSpinBox::valueChanged, this, [this](int value) {
         silhouette_feed.edge_delay_ms = value;
@@ -938,6 +1004,105 @@ void MainWindow::setup_silhouette_controls() {
         lb_silhouette_status->setText(silhouette_source ? QString::fromStdString(silhouette_source->status()) : "");
     });
     silhouette_status_timer->start(500);
+}
+
+// Soundscape tracks, in order: 0 = drizzle ambience, 1 = flute drone.
+void MainWindow::setup_sound_controls() {
+    cb_sound = new QCheckBox("Sound", ui.frame_2);
+    cb_sound->setChecked(true);
+    cb_sound->setToolTip("Drizzle ambience fades in when one person is in view, and the flute drone "
+                         "as well when two or more are. Both fade out when people leave.");
+
+    sb_sound_volume = new QSpinBox(ui.frame_2);
+    sb_sound_volume->setRange(0, 100);
+    sb_sound_volume->setValue(80);
+    sb_sound_volume->setPrefix("vol ");
+    sb_sound_volume->setSuffix("%");
+
+    sb_sound_fade = new QDoubleSpinBox(ui.frame_2);
+    sb_sound_fade->setRange(0.5, 20);
+    sb_sound_fade->setSingleStep(0.5);
+    sb_sound_fade->setDecimals(1);
+    sb_sound_fade->setValue(4.0);
+    sb_sound_fade->setPrefix("fade ");
+    sb_sound_fade->setSuffix(" s");
+    sb_sound_fade->setToolTip("How long sounds take to fade in or out.");
+
+    lb_sound_status = new QLabel("", ui.frame_2);
+
+    install_sound_layout->addWidget(cb_sound,        0, 0, 1, 1);
+    install_sound_layout->addWidget(sb_sound_volume, 1, 0, 1, 1);
+    install_sound_layout->addWidget(sb_sound_fade,   1, 1, 1, 1);
+    install_sound_layout->addWidget(lb_sound_status, 0, 1, 1, 1);
+
+    connect(sb_sound_volume, &QSpinBox::valueChanged, this, [this](int v) { soundscape.master_volume = v / 100.f; });
+    connect(sb_sound_fade, &QDoubleSpinBox::valueChanged, this, [this](double v) { soundscape.fade_seconds = float(v); });
+    soundscape.master_volume = sb_sound_volume->value() / 100.f;
+    soundscape.fade_seconds = float(sb_sound_fade->value());
+
+    // Look for the "sound" folder next to the program, or one level up (the project folder).
+    const QString app_dir = QCoreApplication::applicationDirPath();
+    QString drizzle, flute;
+    for (const QString & dir_path: {app_dir + "/sound", app_dir + "/../sound"}) {
+        QDir dir(dir_path);
+        for (const QString & name: dir.entryList({"*.wav"}, QDir::Files)) {
+            if (drizzle.isEmpty() && name.contains("drizzle", Qt::CaseInsensitive)) { drizzle = dir.absoluteFilePath(name); }
+            if (flute.isEmpty()   && name.contains("flute",   Qt::CaseInsensitive)) { flute   = dir.absoluteFilePath(name); }
+        }
+    }
+    if (drizzle.isEmpty() || flute.isEmpty()) {
+        lb_sound_status->setText("Sound files not found");
+        lb_sound_status->setToolTip("Put the drizzle and flute WAV files in a \"sound\" folder next to the program "
+                                    "or in the project folder.");
+    } else {
+        soundscape.start({drizzle, flute});
+        soundscape_ready = true;
+    }
+
+    sound_clock.start();
+    sound_timer = new QTimer(this);
+    connect(sound_timer, &QTimer::timeout, this, [this] { update_soundscape(); });
+    sound_timer->start(50);
+}
+
+void MainWindow::update_soundscape() {
+    if (!soundscape_ready) { return; }
+
+    // People in view (0 when sound or the body outline is off).
+    const bool active = cb_sound->isChecked() && silhouette_source && silhouette_feed.enabled;
+    const int people = active ? silhouette_feed.people.load() : 0;
+
+    // More people: follow straight away. Fewer: wait a moment first, so the Kinect briefly
+    // losing someone doesn't make the sound dip.
+    const qint64 now = sound_clock.elapsed();
+    if (people >= sound_people_level) {
+        sound_people_level = people;
+        sound_lower_since_ms = -1;
+    } else {
+        if (sound_lower_since_ms < 0) { sound_lower_since_ms = now; }
+        if (now - sound_lower_since_ms >= 1000) {
+            sound_people_level = people;
+            sound_lower_since_ms = -1;
+        }
+    }
+
+    soundscape.set_target(0, sound_people_level >= 1 ? 1.f : 0.f);   // drizzle
+    soundscape.set_target(1, sound_people_level >= 2 ? 1.f : 0.f);   // flute drone
+
+    const QString status = soundscape.status();
+    if (status != "Sound ready") {
+        lb_sound_status->setText(status);
+    } else if (!active) {
+        lb_sound_status->setText(cb_sound->isChecked() ? "waiting for outline" : "");
+    } else {
+        lb_sound_status->setText(QString("%1 %2").arg(sound_people_level).arg(sound_people_level == 1 ? "person" : "people"));
+    }
+}
+
+void MainWindow::set_shaders_enabled(bool state) {
+    effects_settings.enabled = state;
+    if (cb_shaders->isChecked() != state) { cb_shaders->setChecked(state); }
+    if (shader_display) { shader_display->setVisible(state); }
 }
 
 void MainWindow::set_black_background(bool state) {
@@ -1001,13 +1166,23 @@ void MainWindow::open_fullscreen_display() {
     display_window->setObjectName("fullscreen_display");
     display_window->setWindowTitle("LifeEngineExtended - Display");
     display_window->setStyleSheet("background-color: black;");
-    auto * layout = new QVBoxLayout(display_window);
+    auto * layout = new QGridLayout(display_window);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
     // Move the simulation view out of the main window into the fullscreen window.
     ui.verticalLayout_2->removeWidget(ui.simulation_graphicsView);
-    layout->addWidget(ui.simulation_graphicsView);
+    layout->addWidget(ui.simulation_graphicsView, 0, 0);
+
+    // Effects layer on top of the view (same grid cell). Clicks pass through to the view.
+    shader_display = new ShaderDisplay(effects_settings, display_window);
+    layout->addWidget(shader_display, 0, 0);
+    shader_display->raise();
+    shader_display->setVisible(effects_settings.enabled);
+    connect(shader_display, &ShaderDisplay::failed, this, [this](const QString & reason) {
+        set_shaders_enabled(false);
+        QMessageBox::warning(this, "Shaders unavailable", "The display effects could not start:\n\n" + reason);
+    });
 
     // Placeholder so the main window layout keeps its shape.
     auto * placeholder = new QLabel("Simulation is shown in fullscreen display.\nPress Esc there (or the button below) to bring it back.", this);
@@ -1043,6 +1218,7 @@ void MainWindow::close_fullscreen_display() {
 
     auto * old_window = display_window;
     display_window = nullptr;
+    shader_display = nullptr;   // deleted together with the window
     old_window->hide();
     old_window->deleteLater();
 

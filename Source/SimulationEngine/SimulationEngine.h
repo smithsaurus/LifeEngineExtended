@@ -92,6 +92,10 @@ class SimulationEngine {
     std::vector<int64_t> silhouette_outside_since;
     int silhouette_pending = 0;
     int64_t silhouette_last_apply_ms = 0;
+    // When nobody has been in view since (0 = someone is in view).
+    int64_t silhouette_absent_since_ms = 0;
+    // True while the outline is empty because nobody is in view.
+    bool silhouette_nobody = false;
     // Push offsets sorted by distance, cached for the current push distance.
     std::vector<Vector2<int>> silhouette_push_offsets;
     int silhouette_push_offsets_distance = -1;

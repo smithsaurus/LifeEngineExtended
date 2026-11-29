@@ -16,6 +16,9 @@ public:
     // When false the engine removes every wall it placed for the outline.
     std::atomic<bool> enabled{false};
 
+    // How many separate people the source currently sees (used for the soundscape).
+    std::atomic<int> people{0};
+
     // Spawning creatures into body area that newly appears (e.g. a new person walking in).
     std::atomic<bool> spawn_in_new_area{true};
     // Spawn once the new area is at least this % of the world (ignores small edge wobble).
@@ -40,6 +43,7 @@ public:
     }
 
     void clear() {
+        people = 0;
         std::lock_guard<std::mutex> lock(mutex);
         mask.clear();
         width = 0;

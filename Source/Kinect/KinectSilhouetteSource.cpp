@@ -79,18 +79,28 @@ void KinectSilhouetteSource::run() {
 
                 NUI_LOCKED_RECT rect;
                 frame.pFrameTexture->LockRect(0, &rect, nullptr, 0);
+                // Pixels per player label (1-6); used to count how many people are in view.
+                int player_pixels[8] = {};
                 if (rect.Pitch != 0) {
                     for (int y = 0; y < H; y++) {
                         auto * row = reinterpret_cast<const USHORT *>(rect.pBits + y * rect.Pitch);
                         for (int x = 0; x < W; x++) {
-                            raw[x + y * W] = (row[x] & NUI_IMAGE_PLAYER_INDEX_MASK) != 0;
+                            const int player = row[x] & NUI_IMAGE_PLAYER_INDEX_MASK;
+                            raw[x + y * W] = player != 0;
+                            player_pixels[player]++;
                         }
                     }
                 }
                 frame.pFrameTexture->UnlockRect(0);
                 sensor->NuiImageStreamReleaseFrame(stream, &frame);
 
-                if (rect.Pitch != 0) { publish_raw(raw, W, H); }
+                if (rect.Pitch != 0) {
+                    // Ignore tiny fragments (a hand at the edge of view, noise).
+                    int people = 0;
+                    for (int i = 1; i < 8; i++) { if (player_pixels[i] >= 300) { people++; } }
+                    set_people(people);
+                    publish_raw(raw, W, H);
+                }
             }
         }
 

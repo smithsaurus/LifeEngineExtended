@@ -64,6 +64,10 @@ void SimulationEngine::simulation_tick() {
 
     ecp.organisms_extinct = edc.stc.num_alive_organisms == 0;
 
+    // Nobody in front of the Kinect: the world is dark and empty on purpose, so don't keep
+    // resetting it. Life returns when someone walks in (spawning, or a normal reset).
+    if (ecp.organisms_extinct && silhouette_is_active() && silhouette_nobody) { return; }
+
     if (ecp.organisms_extinct && (sp.pause_on_total_extinction || sp.reset_on_total_extinction)) {
         ecp.engine_paused = true;
         if (sp.reset_on_total_extinction) {
@@ -564,11 +568,20 @@ void SimulationEngine::update_silhouette() {
         if (!silhouette_mask.empty()) {
             remove_silhouette_walls();
             silhouette_mask.clear();
+            silhouette_nobody = false;
+            silhouette_absent_since_ms = 0;
             std::fill(silhouette_new_cells.begin(), silhouette_new_cells.end(), 0);
             silhouette_new_count = 0;
         }
         return;
     }
+
+    // How long the outline is kept after everyone leaves, so a moment of lost tracking
+    // doesn't wipe the world. After that the world goes dark until someone walks in.
+    constexpr int64_t ABSENT_GRACE_MS = 1500;
+
+    auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
 
     std::vector<uint8_t> mask;
     int w = 0, h = 0;
@@ -576,23 +589,34 @@ void SimulationEngine::update_silhouette() {
     // The very first outline (just switched on) or a resized world is applied without delay.
     bool immediate = world_resized;
     if (silhouette_feed->read_if_newer(silhouette_version, mask, w, h) && w > 0 && h > 0) {
-        // Nobody in view (or only a few stray pixels): keep the last outline instead of
-        // walling off the whole world.
+        // Nobody in view (or only a few stray pixels)?
         size_t inside = std::count(mask.begin(), mask.end(), 1);
-        if (inside >= mask.size() / 200) {
+        bool nobody = inside < mask.size() / 200;
+
+        bool accept = true;
+        if (nobody) {
+            if (silhouette_absent_since_ms == 0) { silhouette_absent_since_ms = now; }
+            // Keep the last outline during the grace period (unless there is none yet).
+            accept = silhouette_mask.empty() || now - silhouette_absent_since_ms >= ABSENT_GRACE_MS;
+            // Clear stray pixels completely, so no fragments are left behind.
+            if (accept) { std::fill(mask.begin(), mask.end(), 0); }
+        } else {
+            silhouette_absent_since_ms = 0;
+        }
+
+        if (accept) {
             if (silhouette_mask.empty()) { immediate = true; }
             silhouette_mask.swap(mask);
             silhouette_mask_w = w;
             silhouette_mask_h = h;
+            silhouette_nobody = nobody;
             changed = true;
         }
     }
     if (silhouette_mask.empty()) { return; }
 
-    // Cells waiting out their edge delay need re-checking even when the outline is unchanged
-    // (e.g. frozen because nobody is in view). Limited to ~60 times a second.
-    auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
+    // Cells waiting out their edge delay need re-checking even when the outline is unchanged.
+    // Limited to ~60 times a second.
     bool pending_due = silhouette_pending > 0 && now - silhouette_last_apply_ms >= 16;
 
     if (changed || pending_due) { apply_silhouette(immediate); }

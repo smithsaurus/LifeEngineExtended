@@ -13,6 +13,7 @@ void SilhouetteSource::start() {
 void SilhouetteSource::stop() {
     running = false;
     if (thread.joinable()) { thread.join(); }
+    set_people(0);
     set_status("Stopped");
 }
 
@@ -90,32 +91,59 @@ void FakeSilhouetteSource::run() {
     while (running) {
         float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
 
-        // Walks in from the left, across, and out to the right; then the next one walks in.
-        float cx = -80.f + std::fmod(t * 30.f, W + 160.f);
-        float wave = std::sin(t * 3.f);
-        float step = std::sin(t * 2.f) * 12.f;
+        // A figure walks in from the left, across, and out to the right; the view stays empty
+        // for a few seconds, then the next one walks in. Every other pass a second, smaller
+        // figure follows behind, so "two people" can be tested too.
+        constexpr float SPEED = 30.f;
+        constexpr float EMPTY_SECONDS = 4.f;
+        constexpr float FOLLOW_GAP = 130.f;
+        const float walk_seconds = (W + 160.f + FOLLOW_GAP) / SPEED;
+        const float cycle_seconds = walk_seconds + EMPTY_SECONDS;
+        const int cycle = int(t / cycle_seconds);
+        const float phase = std::fmod(t, cycle_seconds);
+        const float lead_x = -80.f + std::min(phase, walk_seconds) * SPEED;
 
-        struct Limb { float ax, ay, bx, by, r; };
-        Limb limbs[] = {
-            {cx, 72, cx, 140, 22},                                   // torso
-            {cx - 14, 140, cx - 20 - step, 228, 9},                  // left leg
-            {cx + 14, 140, cx + 20 + step, 228, 9},                  // right leg
-            {cx - 20, 80, cx - 60, 70 - wave * 45, 7},               // left arm (waving)
-            {cx + 20, 80, cx + 55, 130, 7},                          // right arm
-        };
-        float head_y = 45;
+        struct Figure { float cx; float scale; float time_offset; };
+        std::vector<Figure> figures{{lead_x, 1.f, 0.f}};
+        if (cycle % 2 == 1) { figures.push_back({lead_x - FOLLOW_GAP, 0.85f, 1.3f}); }
 
-        for (int y = 0; y < H; y++) {
-            for (int x = 0; x < W; x++) {
-                bool inside = std::hypot(x - cx, y - head_y) < 20;
-                for (auto & l: limbs) {
-                    if (inside) { break; }
-                    inside = dist_to_segment(x, y, l.ax, l.ay, l.bx, l.by) < l.r;
+        std::fill(raw.begin(), raw.end(), 0);
+        int people = 0;
+        for (auto & f: figures) {
+            if (f.cx < -60 || f.cx > W + 60) { continue; }   // fully out of view
+            people++;
+
+            const float s = f.scale;
+            const float ft = t + f.time_offset;
+            const float wave = std::sin(ft * 3.f);
+            const float step = std::sin(ft * 2.f) * 12.f;
+            const float cx = f.cx;
+            const float base = 228;                           // feet stay on the floor
+            auto Y = [&](float y) { return base - (base - y) * s; };
+
+            struct Limb { float ax, ay, bx, by, r; };
+            Limb limbs[] = {
+                {cx, Y(72), cx, Y(140), 22 * s},                                   // torso
+                {cx - 14 * s, Y(140), cx - (20 + step) * s, Y(228), 9 * s},        // left leg
+                {cx + 14 * s, Y(140), cx + (20 + step) * s, Y(228), 9 * s},        // right leg
+                {cx - 20 * s, Y(80), cx - 60 * s, Y(70 - wave * 45), 7 * s},       // left arm (waving)
+                {cx + 20 * s, Y(80), cx + 55 * s, Y(130), 7 * s},                  // right arm
+            };
+            const float head_y = Y(45);
+
+            for (int y = 0; y < H; y++) {
+                for (int x = std::max(0, int(cx - 80)); x < std::min(W, int(cx + 80)); x++) {
+                    bool inside = std::hypot(x - cx, y - head_y) < 20 * s;
+                    for (auto & l: limbs) {
+                        if (inside) { break; }
+                        inside = dist_to_segment(x, y, l.ax, l.ay, l.bx, l.by) < l.r;
+                    }
+                    if (inside) { raw[x + y * W] = 1; }
                 }
-                raw[x + y * W] = inside;
             }
         }
 
+        set_people(people);
         publish_raw(raw, W, H);
         std::this_thread::sleep_for(std::chrono::milliseconds(33));
     }

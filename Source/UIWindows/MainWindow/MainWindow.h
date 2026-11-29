@@ -48,6 +48,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <QStandardItemModel>
 #include <QLabel>
 //#include <QtCharts>
@@ -91,6 +93,9 @@
 
 #include "WindowUI.h"
 #include "Kinect/SilhouetteSource.h"
+#include "UIWindows/Effects/ShaderDisplay.h"
+#include "UIWindows/Effects/EffectsWindow.h"
+#include "Audio/SoundscapePlayer.h"
 
 class MainWindow: public QWidget {
         Q_OBJECT
@@ -203,8 +208,36 @@ private:
     std::vector<Textures::color> saved_wall_texture;
     Textures::color saved_background_color{};
     void set_black_background(bool state);
+
+    // Display effects (shaders), shown in the fullscreen display only.
+    EffectsSettings effects_settings;
+    ShaderDisplay * shader_display = nullptr;     // lives inside the fullscreen display window
+    EffectsWindow * effects_window = nullptr;
+    QCheckBox * cb_shaders = nullptr;
+    QPushButton * b_effects = nullptr;
+    void set_shaders_enabled(bool state);
+
+    // Soundscape: drizzle fades in with one person, flute drone with two or more.
+    SoundscapePlayer soundscape;
+    bool soundscape_ready = false;
+    QCheckBox * cb_sound = nullptr;
+    QSpinBox * sb_sound_volume = nullptr;
+    QDoubleSpinBox * sb_sound_fade = nullptr;
+    QLabel * lb_sound_status = nullptr;
+    QTimer * sound_timer = nullptr;
+    QElapsedTimer sound_clock;
+    int sound_people_level = 0;          // people count the sound currently follows
+    qint64 sound_lower_since_ms = -1;    // when the count first dropped below that level
+    void setup_sound_controls();
+    void update_soundscape();
     QTimer * silhouette_status_timer = nullptr;
     void setup_silhouette_controls();
+
+    // "Installation" tab: groups for the display, body outline and sound controls.
+    QGridLayout * install_display_layout = nullptr;
+    QGridLayout * install_outline_layout = nullptr;
+    QGridLayout * install_sound_layout = nullptr;
+    void setup_installation_tab();
     void set_silhouette_source(int index);
     bool save_simulation_settings = true;
     bool uses_point_size = false;

@@ -119,7 +119,9 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event) {
         } break;
         case QEvent::Close: {
             auto close_event = dynamic_cast<QCloseEvent*>(event);
-            if (watched->objectName().toStdString() == "QWidgetClassWindow") {
+            // Quit only when the main window itself closes. (Checking the window's name, as this
+            // used to, also matched any other unnamed window, e.g. the Effects window.)
+            if (watched == static_cast<QObject*>(window()->windowHandle())) {
                 engine.pause();
                 engine.stop_world_events();
                 save_state();
@@ -201,6 +203,7 @@ void MainWindow::keyPressEvent(QKeyEvent * event) {
         case Qt::Key_9: ui.rb_null_button->setChecked(true);cursor_mode = CursorMode::DebugDisplayInfo;break;
 
         case Qt::Key_F11: flip_fullscreen();break;
+        case Qt::Key_G: if (!event->isAutoRepeat()) { set_shaders_enabled(!effects_settings.enabled); } break;
     }
 }
 

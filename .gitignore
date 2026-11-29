@@ -6,3 +6,6 @@
 /perf_data/
 # Local build output
 /build/
+
+# Sound files (large WAVs, kept locally)
+/sound/

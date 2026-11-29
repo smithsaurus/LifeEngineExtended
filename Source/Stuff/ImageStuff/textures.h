@@ -19,11 +19,12 @@ struct color {
     unsigned char b{0};
 };
 
-#define BLACK1 color{14,  19,  24}
-#define BLACK2 color{56,  62,  77}
-#define GRAY1  color{182, 193, 234}
-#define GRAY2  color{161, 172, 209}
-#define GRAY3  color{167, 177, 215}
+// Eye texture colours ("bioluminescent" palette: pale cyan eye, dark navy pupil).
+#define BLACK1 color{6,   12,  22}
+#define BLACK2 color{30,  50,  80}
+#define GRAY1  color{200, 240, 255}
+#define GRAY2  color{150, 210, 235}
+#define GRAY3  color{165, 220, 240}
 
 struct TextureHolder {
     int width;
@@ -32,18 +33,18 @@ struct TextureHolder {
 };
 
 const std::array<TextureHolder, 9> default_holders {
-        TextureHolder{1, 1, std::vector<color>{color{14, 19,  24}}}, //EmptyBlock
-        TextureHolder{1, 1, std::vector<color>{color{222,177, 77}}}, //MouthBlock
-        TextureHolder{1, 1, std::vector<color>{color{21, 222, 89}}}, //ProducerBlock
-        TextureHolder{1, 1, std::vector<color>{color{96, 212,255}}}, //MoverBlock
-        TextureHolder{1, 1, std::vector<color>{color{248,35, 128}}}, //KillerBlock
-        TextureHolder{1, 1, std::vector<color>{color{114,48, 219}}}, //ArmorBlock
+        TextureHolder{1, 1, std::vector<color>{color{6,  12,  22}}}, //EmptyBlock    deep navy
+        TextureHolder{1, 1, std::vector<color>{color{255,190, 90}}}, //MouthBlock    warm gold
+        TextureHolder{1, 1, std::vector<color>{color{0,  200,170}}}, //ProducerBlock teal
+        TextureHolder{1, 1, std::vector<color>{color{90, 140,255}}}, //MoverBlock    electric blue
+        TextureHolder{1, 1, std::vector<color>{color{255,70, 140}}}, //KillerBlock   magenta
+        TextureHolder{1, 1, std::vector<color>{color{160,120,255}}}, //ArmorBlock    violet
         TextureHolder{5, 5, std::vector<color>{GRAY1, GRAY2, BLACK1, GRAY2, GRAY1,
                                                GRAY1, GRAY2, BLACK1, GRAY2, GRAY1,
                                                GRAY1, GRAY2, BLACK1, GRAY2, GRAY1,
                                                GRAY1, GRAY3, BLACK2, GRAY3, GRAY1,
                                                GRAY1, GRAY1, GRAY1,  GRAY1, GRAY1}}, //EyeBlock
-        TextureHolder{1, 1, std::vector<color>{color{47, 122,183}}}, //FoodBlock
+        TextureHolder{1, 1, std::vector<color>{color{20, 60,  80}}}, //FoodBlock     faint teal
         TextureHolder{1, 1, std::vector<color>{color{128,128,128}}}, //WallBlock
 };
 
