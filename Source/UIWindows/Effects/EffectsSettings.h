@@ -9,28 +9,28 @@
 
 struct EffectsSettings {
     // Master switch.
-    bool enabled = false;
+    bool enabled = true;
 
     // Bloom: bright cells spill soft light around them.
     bool  bloom = true;
-    float bloom_strength  = 1.2f;
-    float bloom_radius    = 1.0f;   // blur spread multiplier
-    float bloom_threshold = 0.30f;  // 0..1 brightness where glow starts
+    float bloom_strength  = 0.3f;
+    float bloom_radius    = 0.5f;   // blur spread multiplier
+    float bloom_threshold = 0.20f;  // 0..1 brightness where glow starts
 
     // Trails: frames fade out slowly, so moving things leave light trails.
     bool  trails = true;
-    float trail_seconds = 0.25f;    // time for a trail to fade to half brightness
+    float trail_seconds = 0.10f;    // time for a trail to fade to half brightness
 
     // Rim glow around the person's outline.
     bool   rim = true;
-    float  rim_strength  = 1.0f;
-    float  rim_thickness = 10.0f;   // pixels
+    float  rim_strength  = 0.2f;
+    float  rim_thickness = 8.0f;    // pixels
     QColor rim_color{90, 200, 255};
     bool   rim_pulse = true;
 
     // Underwater shimmer: gentle moving ripple distortion.
-    bool  shimmer = false;
-    float shimmer_strength = 1.0f;
+    bool  shimmer = true;
+    float shimmer_strength = 0.3f;
     float shimmer_speed    = 1.0f;
 
     // Finishing touches.

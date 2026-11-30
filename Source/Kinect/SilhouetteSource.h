@@ -4,6 +4,8 @@
 //  - FakeSilhouetteSource:   an animated test figure, for working without a Kinect.
 //  - KinectSilhouetteSource: an Xbox 360 Kinect via Kinect for Windows SDK v1.8
 //                            (only available when built with __KINECT__).
+//  - Kinect2SilhouetteSource: a Kinect v2 (Xbox One Kinect); loads the Kinect v2 runtime at
+//                            run time, so it is always built on Windows.
 
 #ifndef LIFEENGINEEXTENDED_SILHOUETTESOURCE_H
 #define LIFEENGINEEXTENDED_SILHOUETTESOURCE_H
@@ -65,6 +67,16 @@ class KinectSilhouetteSource: public SilhouetteSource {
 public:
     using SilhouetteSource::SilhouetteSource;
     ~KinectSilhouetteSource() override { stop(); }
+protected:
+    void run() override;
+};
+#endif
+
+#ifdef _WIN32
+class Kinect2SilhouetteSource: public SilhouetteSource {
+public:
+    using SilhouetteSource::SilhouetteSource;
+    ~Kinect2SilhouetteSource() override { stop(); }
 protected:
     void run() override;
 };

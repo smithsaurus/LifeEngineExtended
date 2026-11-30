@@ -588,6 +588,12 @@ void SimulationEngine::update_silhouette() {
     bool changed = world_resized;
     // The very first outline (just switched on) or a resized world is applied without delay.
     bool immediate = world_resized;
+    // Changing Fit / Fill / Stretch moves the whole outline: rebuild the walls right away.
+    if (silhouette_fit_mode != silhouette_feed->fit_mode) {
+        silhouette_fit_mode = silhouette_feed->fit_mode;
+        changed = true;
+        immediate = true;
+    }
     if (silhouette_feed->read_if_newer(silhouette_version, mask, w, h) && w > 0 && h > 0) {
         // Nobody in view (or only a few stray pixels)?
         size_t inside = std::count(mask.begin(), mask.end(), 1);
@@ -622,16 +628,21 @@ void SimulationEngine::update_silhouette() {
     if (changed || pending_due) { apply_silhouette(immediate); }
 }
 
-// Maps a world cell to the outline mask, keeping the mask's aspect ratio and centring it.
+// Maps a world cell to the outline mask, centred, using the Fit / Fill / Stretch setting.
 // Cells outside the mapped area count as outside the outline.
 bool SimulationEngine::silhouette_inside(int x, int y) const {
-    const float scale = std::min(float(edc.simulation_width)  / silhouette_mask_w,
-                                 float(edc.simulation_height) / silhouette_mask_h);
-    const float off_x = (edc.simulation_width  - silhouette_mask_w * scale) / 2;
-    const float off_y = (edc.simulation_height - silhouette_mask_h * scale) / 2;
+    float scale_x = float(edc.simulation_width)  / silhouette_mask_w;
+    float scale_y = float(edc.simulation_height) / silhouette_mask_h;
+    if (silhouette_fit_mode == SilhouetteFeed::Fit) {
+        scale_x = scale_y = std::min(scale_x, scale_y);    // whole image fits, strips left over
+    } else if (silhouette_fit_mode != SilhouetteFeed::Stretch) {
+        scale_x = scale_y = std::max(scale_x, scale_y);    // Fill: covers the world, edges cropped
+    }
+    const float off_x = (edc.simulation_width  - silhouette_mask_w * scale_x) / 2;
+    const float off_y = (edc.simulation_height - silhouette_mask_h * scale_y) / 2;
 
-    const int mx = int((x + 0.5f - off_x) / scale);
-    const int my = int((y + 0.5f - off_y) / scale);
+    const int mx = int((x + 0.5f - off_x) / scale_x);
+    const int my = int((y + 0.5f - off_y) / scale_y);
     if (mx < 0 || my < 0 || mx >= silhouette_mask_w || my >= silhouette_mask_h) { return false; }
     return silhouette_mask[mx + my * silhouette_mask_w];
 }

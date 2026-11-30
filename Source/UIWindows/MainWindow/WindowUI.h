@@ -2230,10 +2230,10 @@ public:
         lb_fps->setText(QCoreApplication::translate("MainWindow", "fps:", nullptr));
         lb_ups->setText(QCoreApplication::translate("MainWindow", "ups:", nullptr));
         label_2->setText(QCoreApplication::translate("MainWindow", "Set max fps:", nullptr));
-        le_fps->setText(QCoreApplication::translate("MainWindow", "60", nullptr));
+        le_fps->setText(QCoreApplication::translate("MainWindow", "30", nullptr));
         lb_sps->setText(QCoreApplication::translate("MainWindow", "sps:", nullptr));
         label_3->setText(QCoreApplication::translate("MainWindow", "Set max tps:", nullptr));
-        le_sps->setText(QCoreApplication::translate("MainWindow", "60", nullptr));
+        le_sps->setText(QCoreApplication::translate("MainWindow", "30", nullptr));
         b_reset->setText(QCoreApplication::translate("MainWindow", "Reset", nullptr));
         b_reset_view->setText(QCoreApplication::translate("MainWindow", "Reset view", nullptr));
         b_pass_one_tick->setText(QCoreApplication::translate("MainWindow", "Pass one tick", nullptr));

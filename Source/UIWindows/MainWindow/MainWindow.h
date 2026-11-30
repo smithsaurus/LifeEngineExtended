@@ -202,6 +202,7 @@ private:
     QSpinBox * sb_silhouette_edge_delay = nullptr;
     QSpinBox * sb_silhouette_push_distance = nullptr;
     QComboBox * cmb_silhouette_stuck = nullptr;
+    QComboBox * cmb_silhouette_fit = nullptr;
 
     // Black background: walls and the area around the world drawn black (originals kept to restore).
     QCheckBox * cb_black_background = nullptr;
@@ -264,7 +265,7 @@ private:
     int max_ups = 100;
     // if fill_window, then size of a cell on a screen should be around this value
     int starting_cell_size_on_resize = 1;
-    int32_t new_simulation_width = 200;
+    int32_t new_simulation_width = 400;
     int32_t new_simulation_height = 200;
     // visual only. Controls precision of floats in labels
     int float_precision = 4;

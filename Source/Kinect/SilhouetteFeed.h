@@ -34,6 +34,13 @@ public:
     // If there is no room to push: move to a random free spot in the body (true) or die (false).
     std::atomic<bool> relocate_when_stuck{false};
 
+    // How the camera image is mapped onto a world of a different shape.
+    enum FitMode { Fit = 0, Fill = 1, Stretch = 2 };
+    // Fit: whole image visible, unused strips at the sides (or top/bottom) stay wall.
+    // Fill: image covers the whole world, the overhanging top/bottom (or sides) is cropped.
+    // Stretch: image covers the whole world exactly; people look wider or narrower.
+    std::atomic<int> fit_mode{Fill};
+
     void publish(std::vector<uint8_t> && new_mask, int w, int h) {
         std::lock_guard<std::mutex> lock(mutex);
         mask.swap(new_mask);

@@ -11,9 +11,9 @@
 
 struct SimulationParameters {
     //evolution controls
-    float food_production_probability = 0.025;
+    float food_production_probability = 0.03;
     int   produce_food_every_n_life_ticks = 1;
-    float lifespan_multiplier = 100;
+    float lifespan_multiplier = 70;
     int   look_range = 50;
     int   auto_produce_food_every_n_ticks = 0;
     int   auto_produce_n_food = 0;
@@ -53,7 +53,7 @@ struct SimulationParameters {
     int   cell_growth_time = 20;
 
     //Probabilities of creating child with doing:
-        int add_cell = 33;
+        int add_cell = 66;
         int change_cell = 33;
         int remove_cell = 33;
 
@@ -81,7 +81,7 @@ struct SimulationParameters {
     bool failed_reproduction_eats_food = true;
     bool rotate_every_move_tick = false;
     bool multiply_food_production_prob = false;
-    bool simplified_food_production = false;
+    bool simplified_food_production = true;
     bool stop_when_one_food_generated = false;
     bool eat_then_produce = true;
     bool check_if_path_is_clear = true;

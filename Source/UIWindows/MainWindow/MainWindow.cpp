@@ -29,7 +29,7 @@ MainWindow::MainWindow(QWidget *parent):
     //https://stackoverflow.com/questions/32714105/mousemoveevent-is-not-called
     QCoreApplication::instance()->installEventFilter(this);
 
-    edc.simulation_width = 200;
+    edc.simulation_width = 400;
     edc.simulation_height = 200;
 
     edc.st_grid.resize(edc.simulation_width, edc.simulation_height);
@@ -125,8 +125,8 @@ MainWindow::MainWindow(QWidget *parent):
     //Will execute as fast as possible
     connect(timer, &QTimer::timeout, [&]{mainloop_tick();});
 
-    set_image_creator_interval(60);
-    set_simulation_interval(60);
+    set_image_creator_interval(30);
+    set_simulation_interval(30);
 
     cb_show_extended_statistics_slot(false);
 
@@ -776,6 +776,10 @@ void MainWindow::load_textures_from_disk() {
         }
     }
 
+    // Loading replaces the wall texture (and at start-up the colours were just reset), so put the
+    // black background back if it is switched on.
+    if (cb_black_background && cb_black_background->isChecked()) { set_black_background(true); }
+
 #ifdef __CUDA_USED__
     if (cuda_is_available_var && use_cuda) {
         cuda_creator.copy_textures(textures);
@@ -858,7 +862,7 @@ void MainWindow::setup_installation_tab() {
 }
 
 // Combo box entries, in order.
-enum SilhouetteSourceIndex { SilhouetteOff = 0, SilhouetteTestFigure = 1, SilhouetteKinect = 2 };
+enum SilhouetteSourceIndex { SilhouetteOff = 0, SilhouetteTestFigure = 1, SilhouetteKinect = 2, SilhouetteKinect2 = 3 };
 
 void MainWindow::setup_silhouette_controls() {
     auto * label = new QLabel("Source:", ui.frame_2);
@@ -866,16 +870,16 @@ void MainWindow::setup_silhouette_controls() {
     cmb_silhouette_source = new QComboBox(ui.frame_2);
     cmb_silhouette_source->addItem("Off");
     cmb_silhouette_source->addItem("Test figure");
-    cmb_silhouette_source->addItem("Kinect");
+    cmb_silhouette_source->addItem("Kinect 360 (v1)");
+    cmb_silhouette_source->addItem("Kinect v2 (Xbox One)");
     cmb_silhouette_source->setToolTip("Keep the world only inside the outline of a person. "
-                                      "Everything outside the outline becomes wall.\n"
-                                      "Tip: set the wall color to black and use a 4:3 world size (e.g. 240x180).");
+                                      "Everything outside the outline becomes wall.");
 #ifndef __KINECT__
     // Built without the Kinect SDK: show the option, but greyed out.
     if (auto * model = qobject_cast<QStandardItemModel*>(cmb_silhouette_source->model())) {
         model->item(SilhouetteKinect)->setEnabled(false);
     }
-    cmb_silhouette_source->setItemText(SilhouetteKinect, "Kinect (not built in)");
+    cmb_silhouette_source->setItemText(SilhouetteKinect, "Kinect 360 (not built in)");
 #endif
 
     cb_silhouette_mirror = new QCheckBox("Mirror", ui.frame_2);
@@ -958,11 +962,29 @@ void MainWindow::setup_silhouette_controls() {
     install_outline_layout->addWidget(sb_silhouette_push_distance, 3, 2, 1, 1);
     install_outline_layout->addWidget(cmb_silhouette_stuck,        3, 3, 1, 1);
 
+    // How the camera image is fitted onto the world when their shapes differ.
+    auto * fit_label = new QLabel("Shape:", ui.frame_2);
+    cmb_silhouette_fit = new QComboBox(ui.frame_2);
+    cmb_silhouette_fit->addItem("Fit (whole image)");    // order matches SilhouetteFeed::FitMode
+    cmb_silhouette_fit->addItem("Fill (crop to world)");
+    cmb_silhouette_fit->addItem("Stretch");
+    cmb_silhouette_fit->setCurrentIndex(silhouette_feed.fit_mode);
+    cmb_silhouette_fit->setToolTip("The camera image is narrower than a wide world.\n"
+                                   "Fit: the whole image, but strips at the sides stay wall.\n"
+                                   "Fill: reaches the side edges; the top and bottom of the image are cropped.\n"
+                                   "Stretch: reaches every edge; people look wider.");
+    install_outline_layout->addWidget(fit_label,          4, 0, 1, 1);
+    install_outline_layout->addWidget(cmb_silhouette_fit, 4, 1, 1, 2);
+    connect(cmb_silhouette_fit, &QComboBox::currentIndexChanged, this, [this](int index) {
+        silhouette_feed.fit_mode = index;
+    });
+
     cb_black_background = new QCheckBox("Black background", ui.frame_2);
     cb_black_background->setToolTip("Draw walls and the area around the world black, so only the "
                                     "living world inside the outline stands out.");
     install_display_layout->addWidget(cb_black_background, 0, 0, 1, 2);
     connect(cb_black_background, &QCheckBox::toggled, this, [this](bool state) { set_black_background(state); });
+    cb_black_background->setChecked(true);
 
     // Display effects for the fullscreen display.
     cb_shaders = new QCheckBox("Shaders", ui.frame_2);
@@ -975,6 +997,7 @@ void MainWindow::setup_silhouette_controls() {
     display_hint->setEnabled(false);   // greyed-out hint text
     install_display_layout->addWidget(display_hint, 2, 0, 1, 2);
     connect(cb_shaders, &QCheckBox::toggled, this, [this](bool state) { set_shaders_enabled(state); });
+    cb_shaders->setChecked(effects_settings.enabled);
     connect(b_effects, &QPushButton::clicked, this, [this] {
         if (!effects_window) { effects_window = new EffectsWindow(effects_settings, this); }
         effects_window->show();
@@ -1135,6 +1158,11 @@ void MainWindow::set_silhouette_source(int index) {
         silhouette_source = std::make_unique<KinectSilhouetteSource>(silhouette_feed);
     }
 #endif
+#ifdef _WIN32
+    if (index == SilhouetteKinect2) {
+        silhouette_source = std::make_unique<Kinect2SilhouetteSource>(silhouette_feed);
+    }
+#endif
 
     if (silhouette_source) {
         silhouette_source->mirror = cb_silhouette_mirror->isChecked();
@@ -1291,6 +1319,7 @@ void MainWindow::load_state() {
     cb_use_occ_slot(!sp.use_occ);
     cb_use_occ_slot(!sp.use_occ);
     disable_warnings = temp;
+    ui.cb_disable_warnings->setChecked(disable_warnings);
 
     occpw.reinit_gui(true);
 

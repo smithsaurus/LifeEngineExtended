@@ -81,6 +81,7 @@ class SimulationEngine {
     std::vector<uint8_t> silhouette_mask;
     int silhouette_mask_w = 0;
     int silhouette_mask_h = 0;
+    int silhouette_fit_mode = -1;   // fit mode the walls were last built with
     std::vector<uint8_t> silhouette_walls;
     // Cells that became part of the body since the last spawn (wall -> inside).
     std::vector<uint8_t> silhouette_new_cells;
